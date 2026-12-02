@@ -1108,13 +1108,14 @@ export function buildHtmlReport(report, markdownText) {
     .info-pop-body { font-size: 0.82rem; color: var(--muted); line-height: 1.55; }
     .info-pop-steps { margin: 8px 0 0; padding-left: 18px; font-size: 0.8rem; color: var(--text); }
     .info-pop-steps li { margin-bottom: 8px; }
-    .info-pop-steps .info-pop-cmd { margin-top: 6px; }
+    /* A command inside a step lines up with the commands below the list, not with the step text. */
+    .info-pop-steps .info-pop-cmd { margin-top: 6px; margin-left: -18px; }
     .info-pop-cmd {
       margin-top: 10px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
       background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px;
       font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.74rem; color: var(--text);
     }
-    .info-pop-cmd span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .info-pop-cmd span { min-width: 0; overflow-wrap: anywhere; }
     .check-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; min-width: 0; }
     .check-head-main { min-width: 0; flex: 1; }
     .check-title { font-weight: 700; font-size: 0.95rem; max-width: 100%; overflow-wrap: break-word; }
