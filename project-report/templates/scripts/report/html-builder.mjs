@@ -636,7 +636,7 @@ export function buildHtmlReport(report, markdownText) {
       --accent: ${defaultAccent};
       --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
       --accent-border: color-mix(in srgb, var(--accent) 34%, transparent);
-      --bg: #f8fafc;
+      --bg: #fdfdfe;
       --surface: #ffffff;
       --surface-2: #f1f5f9;
       --text: #0f172a;
