@@ -451,6 +451,8 @@ export async function loadReportConfig(rootDir = process.cwd(), cliArgs = {}, { 
       hostUrl: sonarEndpoint.hostUrl,
       teamHostHint: userConfig.sonarqube?.teamHostHint || 'https://your-sonarqube-host',
       projectKey: process.env.SONAR_PROJECT_KEY || userConfig.sonarqube?.projectKey || sonarProps['sonar.projectKey'] || pkg.name || basename(absRoot),
+      // Branch analysis needs SonarQube Developer Edition or SonarCloud; Community Edition only has the main branch.
+      branch: String(process.env.SONAR_BRANCH || userConfig.sonarqube?.branch || '').trim(),
       token: sonarEndpoint.token,
       blockedReason: sonarEndpoint.blockedReason,
       warnings: sonarEndpoint.warnings,

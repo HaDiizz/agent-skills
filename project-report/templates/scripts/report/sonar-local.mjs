@@ -13,7 +13,10 @@ import {
   hostLoopbackNetworkArgs,
   pmExecArgs,
   pmRunScriptCmd,
+  REPORT_SCRIPTS_DIR,
+  realpathSafe,
   refreshProjectReport,
+  relativeInside,
   runNamedContainer,
   sanitizeServerUrl,
   toContainerUrl,
@@ -95,8 +98,14 @@ const SONAR_STACK_EXCLUSIONS = {
   dart: ['**/*.g.dart', '**/*.freezed.dart', '**/*.mocks.dart', '.dart_tool/**', 'build/**'],
 }
 
+// The report's own scripts and output live inside the project but are not part of it.
+export function reportExclusions(rootDir, { outDir = 'reports', scriptsDir = REPORT_SCRIPTS_DIR } = {}) {
+  const dirs = [relativeInside(rootDir, scriptsDir), relativeInside(rootDir, outDir), 'coverage']
+  return [...new Set(dirs.filter(Boolean))].map((dir) => `${dir}/**`)
+}
+
 // Scanner properties used only when the project has no sonar-project.properties of its own.
-export function detectSonarDirs(rootDir, stack = {}) {
+export function detectSonarDirs(rootDir, stack = {}, outDir = 'reports') {
   if (existsSync(join(rootDir, 'sonar-project.properties'))) return []
   const existing = (dirs) => dirs.filter((d) => existsSync(join(rootDir, d)))
   const flags = []
@@ -119,13 +128,13 @@ export function detectSonarDirs(rootDir, stack = {}) {
     flags.push(`-Dsonar.sources=${sources.length > 0 ? sources.join(',') : '.'}`)
     if (tests.length > 0) flags.push(`-Dsonar.tests=${tests.join(',')}`)
   }
-  const exclusions = SONAR_STACK_EXCLUSIONS[language]
-  if (exclusions) flags.push(`-Dsonar.exclusions=${exclusions.join(',')}`)
+  const exclusions = [...(SONAR_STACK_EXCLUSIONS[language] || []), ...reportExclusions(rootDir, { outDir })]
+  flags.push(`-Dsonar.exclusions=${exclusions.join(',')}`)
   return flags
 }
 
 export function relativizeLcov(text, rootDir) {
-  const prefixes = [rootDir, realpathSafe(rootDir)].filter(Boolean).map((p) => `${p.replace(/\/+$/, '')}/`)
+  const prefixes = [...new Set([rootDir, realpathSafe(rootDir)])].map((p) => `${p.replace(/\/+$/, '')}/`)
   return String(text)
     .split('\n')
     .map((line) => {
@@ -135,14 +144,6 @@ export function relativizeLcov(text, rootDir) {
       return `SF:${file}`
     })
     .join('\n')
-}
-
-function realpathSafe(path) {
-  try {
-    return realpathSync(path)
-  } catch {
-    return ''
-  }
 }
 
 // Coverage the scanner can import, produced on the host before the read-only scan. Returns scanner flags.
@@ -353,7 +354,9 @@ async function main() {
     // The command line wins over sonar-project.properties, so the token only goes to the host that was vetted.
     `-Dsonar.host.url=${scannerHostUrl}`,
     '-Dsonar.working.directory=/tmp/.scannerwork',
-    ...detectSonarDirs(config.rootDir, config.stack),
+    // Needs Developer Edition or SonarCloud; Community Edition rejects a branch name.
+    ...(config.sonarqube.branch ? [`-Dsonar.branch.name=${config.sonarqube.branch}`] : []),
+    ...detectSonarDirs(config.rootDir, config.stack, config.outDir),
     ...coverageFlags,
   ]
 

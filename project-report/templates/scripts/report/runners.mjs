@@ -7,9 +7,11 @@ import {
   fetchWithTimeout,
   getTrackedFiles,
   pmRunScriptCmd,
+  REPORT_SCRIPTS_DIR,
   readJsonSafe,
   readTextSafe,
   redactSecrets,
+  relativeInside,
   runTrivyScan,
   toPosixRel,
   walkFiles,
@@ -170,6 +172,12 @@ export async function runUnitTests(cfg, rootDir) {
   }
 }
 
+// The module path of go.mod; Go accepts it bare, "quoted" or `raw-quoted`.
+export function goModulePath(goModText) {
+  const match = String(goModText || '').match(/^module\s+(?:"([^"]+)"|`([^`]+)`|(\S+))/m)
+  return match ? match[1] || match[2] || match[3] : ''
+}
+
 export function buildTestArgs(cfg, runner, workDir) {
   const base = [...(cfg.args || [])]
   const extra = []
@@ -227,7 +235,8 @@ async function runUnitTestsIn({ cfg, rootDir, runner, workDir }) {
 
   let metrics = null
   if (runner === 'go') {
-    const parsed = parseGoTestJson(res.stdout)
+    const modulePath = goModulePath(readTextSafe(join(rootDir, 'go.mod')))
+    const parsed = parseGoTestJson(res.stdout, modulePath)
     metrics = parsed.metrics
     combined = [parsed.log, res.stderr].filter(Boolean).join('\n').trim()
   } else if (runner === 'flutter' || runner === 'dart-test') {
@@ -611,7 +620,8 @@ export async function runSonarQube(config) {
   }
 
   const pm = config.packageManager
-  const { hostUrl, projectKey, token, blockedReason } = config.sonarqube
+  const { hostUrl, projectKey, token, blockedReason, branch = '' } = config.sonarqube
+  const branchParam = branch ? `&branch=${encodeURIComponent(branch)}` : ''
   if (blockedReason) {
     return {
       check: {
@@ -652,18 +662,28 @@ export async function runSonarQube(config) {
   try {
     let activeKey = candidates[0]
     let qgRes = null
+    let branchMissing = false
     for (const candidate of candidates) {
       activeKey = candidate
-      qgRes = await fetchWithTimeout(`${base}/api/qualitygates/project_status?projectKey=${encodeURIComponent(candidate)}`, { headers })
+      qgRes = await fetchWithTimeout(`${base}/api/qualitygates/project_status?projectKey=${encodeURIComponent(candidate)}${branchParam}`, { headers })
       if (qgRes.status !== 404) break
+      // A 404 with a branch may mean the project exists but that branch was never analysed.
+      if (branch) {
+        const projectRes = await fetchWithTimeout(`${base}/api/qualitygates/project_status?projectKey=${encodeURIComponent(candidate)}`, { headers })
+        if (projectRes.status !== 404) {
+          branchMissing = true
+          break
+        }
+      }
     }
 
     if (!qgRes.ok) {
       const errJson = await qgRes.json().catch(() => null)
       const apiMsg = errJson?.errors?.map((e) => e.msg).join('; ') || `HTTP ${qgRes.status}`
       const sonarCmd = pmRunScriptCmd(pm, 'report:sonar')
-      const hint =
-        qgRes.status === 404
+      const hint = branchMissing
+        ? `Branch "${branch}" of project "${activeKey}" has no analysis on ${base}. Scan it with SONAR_BRANCH=${branch} (needs Developer Edition or SonarCloud), or unset SONAR_BRANCH.`
+        : qgRes.status === 404
           ? `Project "${activeKey}" not found or not scanned yet on ${base}. Run "SONAR_TOKEN=<token> ${sonarCmd}" or set SONAR_PROJECT_KEY.`
           : qgRes.status === 401 || qgRes.status === 403
             ? `Authentication failed (${apiMsg}). Verify SONAR_TOKEN permissions.`
@@ -674,8 +694,12 @@ export async function runSonarQube(config) {
           label: 'SonarQube Quality Gate',
           status: 'warning',
           durationMs: Date.now() - started,
-          summary: qgRes.status === 404 ? `Project "${activeKey}" not found / not scanned yet` : `SonarQube HTTP ${qgRes.status}: ${apiMsg}`,
-          command: `GET ${base}/api/qualitygates/project_status?projectKey=${activeKey}`,
+          summary: branchMissing
+            ? `Branch "${branch}" not found in project "${activeKey}"`
+            : qgRes.status === 404
+              ? `Project "${activeKey}" not found / not scanned yet`
+              : `SonarQube HTTP ${qgRes.status}: ${apiMsg}`,
+          command: `GET ${base}/api/qualitygates/project_status?projectKey=${activeKey}${branchParam}`,
           output: `${hint}\nChecked projectKey(s): ${candidates.join(', ')}`,
         },
         sonar: null,
@@ -696,23 +720,23 @@ export async function runSonarQube(config) {
       'ncloc',
     ].join(',')
     const [msRes, issuesPaged, treePaged, hotspotsPaged] = await Promise.all([
-      fetchWithTimeout(`${base}/api/measures/component?component=${encodeURIComponent(activeKey)}&metricKeys=${metricKeys}`, { headers }),
+      fetchWithTimeout(`${base}/api/measures/component?component=${encodeURIComponent(activeKey)}&metricKeys=${metricKeys}${branchParam}`, { headers }),
       fetchSonarPaged(
         (p, ps) =>
-          `${base}/api/issues/search?componentKeys=${encodeURIComponent(activeKey)}&resolved=false&s=SEVERITY&asc=false&p=${p}&ps=${ps}`,
+          `${base}/api/issues/search?componentKeys=${encodeURIComponent(activeKey)}${branchParam}&resolved=false&s=SEVERITY&asc=false&p=${p}&ps=${ps}`,
         headers,
         'issues',
         { pageSize: 100, maxItems: SONAR_API_MAX_WINDOW },
       ),
       fetchSonarPaged(
         (p, ps) =>
-          `${base}/api/measures/component_tree?component=${encodeURIComponent(activeKey)}&metricKeys=coverage,uncovered_lines,lines_to_cover,ncloc&qualifiers=FIL&s=metric&metricSort=coverage&metricSortFilter=withMeasuresOnly&asc=true&p=${p}&ps=${ps}`,
+          `${base}/api/measures/component_tree?component=${encodeURIComponent(activeKey)}${branchParam}&metricKeys=coverage,uncovered_lines,lines_to_cover,ncloc&qualifiers=FIL&s=metric&metricSort=coverage&metricSortFilter=withMeasuresOnly&asc=true&p=${p}&ps=${ps}`,
         headers,
         'components',
         { pageSize: 100, maxItems: SONAR_API_MAX_WINDOW },
       ),
       fetchSonarPaged(
-        (p, ps) => `${base}/api/hotspots/search?projectKey=${encodeURIComponent(activeKey)}&status=TO_REVIEW&p=${p}&ps=${ps}`,
+        (p, ps) => `${base}/api/hotspots/search?projectKey=${encodeURIComponent(activeKey)}${branchParam}&status=TO_REVIEW&p=${p}&ps=${ps}`,
         headers,
         'hotspots',
         { pageSize: 100, maxItems: SONAR_API_MAX_WINDOW },
@@ -777,14 +801,19 @@ export async function runSonarQube(config) {
       })),
     }
     const qgStatus = qgData.projectStatus?.status || 'UNKNOWN'
+    // NONE: no gate was computed, because nothing was analysed yet or no quality gate is assigned. Only ERROR fails.
+    const noGate = qgStatus === 'NONE' || qgStatus === 'UNKNOWN'
+    const where = branch ? ` branch "${branch}"` : ' the main branch'
     return {
       check: {
         id: 'sonarqube',
         label: 'SonarQube Quality Gate',
-        status: qgStatus === 'OK' ? 'passed' : qgStatus === 'WARN' ? 'warning' : 'failed',
+        status: qgStatus === 'OK' ? 'passed' : qgStatus === 'ERROR' ? 'failed' : 'warning',
         durationMs: Date.now() - started,
-        summary: `Quality Gate: ${qgStatus} · Bugs: ${measures.bugs ?? 0} · Vulnerabilities: ${measures.vulnerabilities ?? 0} · Smells: ${measures.code_smells ?? 0}`,
-        command: `GET ${base}/api/qualitygates/project_status?projectKey=${activeKey}`,
+        summary: noGate
+          ? `Quality Gate: ${qgStatus} — no gate result for${where}: not analysed yet or no quality gate assigned${branch ? '' : ' (set SONAR_BRANCH for another branch)'}`
+          : `Quality Gate: ${qgStatus} · Bugs: ${measures.bugs ?? 0} · Vulnerabilities: ${measures.vulnerabilities ?? 0} · Smells: ${measures.code_smells ?? 0}`,
+        command: `GET ${base}/api/qualitygates/project_status?projectKey=${activeKey}${branchParam}`,
         output: JSON.stringify(
           {
             projectKey: activeKey,
@@ -808,6 +837,7 @@ export async function runSonarQube(config) {
         hotspots,
         hostUrl: base,
         projectKey: activeKey,
+        branch: branch || null,
       },
     }
   } catch (err) {
@@ -828,6 +858,48 @@ export async function runSonarQube(config) {
 
 // MARK: - Repository Hygiene
 
+const SOURCE_EXTENSIONS = {
+  js: ['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.jsx', '.tsx', '.vue', '.svelte'],
+  go: ['.go'],
+  python: ['.py'],
+  php: ['.php'],
+  ruby: ['.rb', '.erb'],
+  rust: ['.rs'],
+  java: ['.java', '.kt', '.kts', '.groovy', '.scala'],
+  dart: ['.dart'],
+}
+// Dependencies and fixtures can sit at any depth; build output and virtualenvs only at the project root, so a
+// package named build, out or target inside the sources still counts.
+const DEPENDENCY_DIRS = /(?:^|\/)(?:node_modules|vendor|testdata|fixtures|__pycache__)\//
+const ROOT_OUTPUT_DIRS = /^(?:dist|build|out|target|coverage|\.venv|venv|\.dart_tool)\//
+const TEST_PATH_RE =
+  /(?:^|\/)(?:tests?|spec|__tests__)\/|\.(?:test|spec)\.[^/]+$|_test\.(?:go|py|dart|[cm]?[jt]sx?)$|(?:^|\/)test_[^/]+\.py$|_spec\.rb$|Tests?\.(?:java|kt)$/
+
+export function isTestPath(relPath) {
+  return TEST_PATH_RE.test(relPath)
+}
+
+// Paths that are never the project's own code: dependencies, build output, and the given folders (the report's
+// scripts and output, which live inside the project).
+function isNonSourcePath(relPath, excludedDirs = []) {
+  if (DEPENDENCY_DIRS.test(relPath) || ROOT_OUTPUT_DIRS.test(relPath)) return true
+  return excludedDirs.some((dir) => relPath.startsWith(`${dir}/`))
+}
+
+// A source file is code in the stack's language under one of its source folders; for stacks whose sources sit at
+// the root (Go, Python, Deno) any such file outside non-source folders counts.
+export function isSourcePath(relPath, stack = {}, excludedDirs = []) {
+  if (isTestPath(relPath) || isNonSourcePath(relPath, excludedDirs)) return false
+  const exts = SOURCE_EXTENSIONS[stack.language] || SOURCE_EXTENSIONS.js
+  if (!exts.includes(extname(relPath).toLowerCase())) return false
+  const dirs = stack.sourceDirs?.length ? stack.sourceDirs : ['src', 'app', 'lib']
+  return dirs.some((dir) => dir === '.' || relPath.startsWith(`${dir.replace(/\/+$/, '')}/`))
+}
+
+export function isProjectTestPath(relPath, excludedDirs = []) {
+  return isTestPath(relPath) && !isNonSourcePath(relPath, excludedDirs)
+}
+
 export async function runRepoInsights(config) {
   const started = Date.now()
   let trackedPaths = await getTrackedFiles(config.rootDir)
@@ -839,6 +911,7 @@ export async function runRepoInsights(config) {
   const largestFiles = []
   let srcCount = 0
   let testCount = 0
+  const excludedDirs = [relativeInside(config.rootDir, REPORT_SCRIPTS_DIR), relativeInside(config.rootDir, config.outDir)].filter(Boolean)
 
   for (const rel of trackedPaths) {
     const posixRel = rel.replace(/\\/g, '/')
@@ -856,17 +929,8 @@ export async function runRepoInsights(config) {
     prev.bytes += size
     extCounts.set(ext, prev)
     largestFiles.push({ file: posixRel, size })
-    if (posixRel.startsWith('src/') || posixRel.startsWith('app/') || posixRel.startsWith('lib/')) srcCount += 1
-    if (
-      posixRel.startsWith('tests/') ||
-      posixRel.startsWith('test/') ||
-      posixRel.includes('__tests__/') ||
-      posixRel.includes('.test.') ||
-      posixRel.includes('.spec.') ||
-      posixRel.endsWith('_test.go')
-    ) {
-      testCount += 1
-    }
+    if (isSourcePath(posixRel, config.stack, excludedDirs)) srcCount += 1
+    if (isProjectTestPath(posixRel, excludedDirs)) testCount += 1
   }
 
   largestFiles.sort((a, b) => b.size - a.size)

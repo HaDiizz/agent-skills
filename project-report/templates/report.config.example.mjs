@@ -12,6 +12,8 @@ export default {
   },
   sonarqube: {
     teamHostHint: '',
+    // Branch to read (SONAR_BRANCH wins); needs Developer Edition or SonarCloud.
+    // branch: 'develop',
   },
   outDir: 'reports',
   // Cap the file and asset lists in very large repositories (0 or omitted keeps every entry).

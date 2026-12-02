@@ -107,7 +107,7 @@ function buildSonarDetailsHtml(sonar) {
   if (!sonar) return ''
   const m = sonar.measures || {}
   const base = safeHref((sonar.hostUrl || '').replace(/\/$/, ''))
-  const key = encodeURIComponent(sonar.projectKey || '')
+  const key = encodeURIComponent(sonar.projectKey || '') + (sonar.branch ? `&branch=${encodeURIComponent(sonar.branch)}` : '')
   const issueBase = base ? `${base}/project/issues?id=${key}&resolved=false` : ''
   const relGrade = sonarRatingLetter(m.reliability_rating)
   const secGrade = sonarRatingLetter(m.security_rating)
@@ -329,7 +329,7 @@ function buildAppSecAndPentestHtml(appsec, pentest) {
     const codeTable = appsec.findings?.length
       ? renderFilterableCard({
           id: 'appsecFindings',
-          titleHtml: `<div class="subblock-title" data-i18n="subAppSecCode">Frontend Static Code Findings</div><span class="meta-chip">${appsec.findings.length}</span>`,
+          titleHtml: `<div class="subblock-title" data-i18n="subAppSecCode">Static Code Findings</div><span class="meta-chip">${appsec.findings.length}</span>`,
           pills: [
             { val: 'ALL', label: 'All', count: appsec.findings.length },
             { val: 'HIGH', label: 'High', count: appsec.findings.filter((f) => f.severity === 'HIGH' || f.severity === 'CRITICAL').length },
@@ -388,7 +388,7 @@ function buildAppSecAndPentestHtml(appsec, pentest) {
         <span class="badge b-${status}">${statusLabel}</span>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px;">
-        <span class="chip"><span class="dot" style="background:${s.codeFindings > 0 ? 'var(--c-fail)' : 'var(--c-pass)'};"></span>Frontend Code Risks: <strong>${s.codeFindings}</strong></span>
+        <span class="chip"><span class="dot" style="background:${s.codeFindings > 0 ? 'var(--c-fail)' : 'var(--c-pass)'};"></span>Code Risks: <strong>${s.codeFindings}</strong></span>
         <span class="chip"><span class="dot" style="background:${s.missingHeaders > 0 ? 'var(--c-warn)' : 'var(--c-pass)'};"></span>Missing Headers: <strong>${appsec.headersApplicable ? s.missingHeaders : 'N/A'}</strong></span>
         <span class="chip"><span class="dot" style="background:${s.misconfigsCount > 0 ? 'var(--c-fail)' : appsec.misconfigError ? 'var(--c-warn)' : 'var(--c-pass)'};"></span>Container / IaC Misconfig: <strong>${s.misconfigsCount}</strong></span>
       </div>
@@ -1848,7 +1848,7 @@ export function buildHtmlReport(report, markdownText) {
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
             ${
               cleanSonarHost
-                ? `<a class="btn btn-sm no-print" href="${esc(cleanSonarHost.replace(/\/$/, ''))}/dashboard?id=${encodeURIComponent(report.sonar.projectKey)}" target="_blank" rel="noopener noreferrer">Open Dashboard ↗</a>`
+                ? `<a class="btn btn-sm no-print" href="${esc(cleanSonarHost.replace(/\/$/, ''))}/dashboard?id=${encodeURIComponent(report.sonar.projectKey)}${report.sonar.branch ? `&amp;branch=${encodeURIComponent(report.sonar.branch)}` : ''}" target="_blank" rel="noopener noreferrer">Open Dashboard ↗</a>`
                 : ''
             }
             <span class="badge b-${esc(report.sonar?.qualityGate || 'skipped')}">${esc(report.sonar?.qualityGate || 'NOT CONFIGURED')}</span>
@@ -2147,7 +2147,7 @@ export function buildHtmlReport(report, markdownText) {
         subAppSecHeaders: 'Security Headers & การป้องกันระดับ Web Server',
         appsecHeadersHint: 'Security Header ป้องกันการโจมตีฝั่งเบราว์เซอร์ (Clickjacking, XSS, MIME Sniffing) และการเปิดเผยเวอร์ชันเซิร์ฟเวอร์ — ควรเพิ่มคำสั่งด้านล่างในไฟล์ config',
         copyMissingHeadersBtn: 'คัดลอก Headers ที่ขาดทั้งหมด',
-        subAppSecCode: 'ความเสี่ยงโค้ด Frontend (SAST)',
+        subAppSecCode: 'ความเสี่ยงในโค้ด (SAST)',
         subAppSecMisconfig: 'Container & IaC Misconfigurations',
         subPentestAlerts: 'OWASP ZAP Passive Alerts',
         subBundleChunks: 'JS & CSS Chunks',
@@ -2241,7 +2241,7 @@ export function buildHtmlReport(report, markdownText) {
         subAppSecHeaders: 'Security Headers & Server Hardening',
         appsecHeadersHint: 'Security headers protect against browser attacks (clickjacking, XSS, MIME sniffing) and version fingerprinting. Add missing directives to the target config file.',
         copyMissingHeadersBtn: 'Copy Missing Nginx Directives',
-        subAppSecCode: 'Frontend Static Code Findings',
+        subAppSecCode: 'Static Code Findings',
         subAppSecMisconfig: 'Container & IaC Misconfigurations',
         subPentestAlerts: 'OWASP ZAP Passive Alerts',
         subBundleChunks: 'JS & CSS Chunks',
@@ -2507,8 +2507,8 @@ export function buildHtmlReport(report, markdownText) {
         },
         appsec: {
           title: 'Pre-Pentest AppSec Audit',
-          desc: 'สแกนจุดเสี่ยงฝั่ง Frontend (XSS sinks, tabnabbing), ตรวจ Security Headers ของ Web Server config และรัน Trivy IaC misconfig checks',
-          steps: ['ใช้ DOMPurify.sanitize() ก่อน render HTML ที่มาจาก input และตั้งค่า Security Headers ให้ครบถ้วน'],
+          desc: 'สแกนจุดเสี่ยงในโค้ดตามภาษาของโปรเจกต์ (XSS sinks, template ที่ไม่ escape, shell/eval, deserialization ที่ไม่ปลอดภัย, ปิดการตรวจ TLS, tabnabbing), ตรวจ Security Headers ของ Web Server config และรัน Trivy IaC misconfig checks',
+          steps: ['ตรวจแต่ละจุดว่าข้อมูลมาจาก input จริงไหม: escape หรือ sanitize ก่อนแสดงผล, เลี่ยง shell/eval, เปิดการตรวจ TLS และตั้งค่า Security Headers ให้ครบถ้วน'],
           cmds: [pmRun('report:fast'), pmRun('report')],
         },
         pentest: {
@@ -2631,8 +2631,8 @@ export function buildHtmlReport(report, markdownText) {
         },
         appsec: {
           title: 'Pre-Pentest AppSec Audit',
-          desc: 'Scans frontend code for XSS sinks (unsanitized HTML injection, DOM sinks, tabnabbing), checks web server security headers, and runs Trivy IaC misconfig checks.',
-          steps: ['Sanitize dynamic HTML with DOMPurify.sanitize() and add hardening security headers to your server config.'],
+          desc: 'Scans source code with per-language rules (XSS sinks, unescaped template output, shell/eval execution, unsafe deserialization, disabled TLS verification, tabnabbing), checks web server security headers, and runs Trivy IaC misconfig checks.',
+          steps: ['Check whether each finding handles untrusted input: escape or sanitize before output, avoid shell/eval, keep TLS verification on, and add hardening security headers to your server config.'],
           cmds: [pmRun('report:fast'), pmRun('report')],
         },
         pentest: {
@@ -3323,7 +3323,7 @@ export function buildHtmlReport(report, markdownText) {
 
     if (REPORT.sonar?.issues?.length) {
       const base = validUrl((REPORT.sonar.hostUrl || '').replace(/\\/$/, ''));
-      const key = encodeURIComponent(REPORT.sonar.projectKey || '');
+      const key = encodeURIComponent(REPORT.sonar.projectKey || '') + (REPORT.sonar.branch ? '&branch=' + encodeURIComponent(REPORT.sonar.branch) : '');
       mountTable({
         id: 'sonarIssues',
         items: REPORT.sonar.issues,
@@ -3352,7 +3352,7 @@ export function buildHtmlReport(report, markdownText) {
 
     if (REPORT.sonar?.hotspots?.items?.length) {
       const base = validUrl((REPORT.sonar.hostUrl || '').replace(/\\/$/, ''));
-      const key = encodeURIComponent(REPORT.sonar.projectKey || '');
+      const key = encodeURIComponent(REPORT.sonar.projectKey || '') + (REPORT.sonar.branch ? '&branch=' + encodeURIComponent(REPORT.sonar.branch) : '');
       mountTable({
         id: 'sonarHotspots',
         items: REPORT.sonar.hotspots.items,

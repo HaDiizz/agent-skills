@@ -175,7 +175,7 @@ export function generateMarkdownReport(report) {
     }
     if (report.appsec.findings?.length) {
       lines.push('')
-      lines.push('### Frontend Code Findings')
+      lines.push('### Static Code Findings')
       lines.push('')
       lines.push('| Severity | Rule | Location | Detail |')
       lines.push('| --- | --- | --- | --- |')

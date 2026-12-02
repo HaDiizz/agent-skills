@@ -1,7 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync, unlinkSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join, relative, resolve } from 'node:path'
+import { basename, dirname, join, relative, resolve, sep } from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 // MARK: - Constants
 
@@ -679,4 +680,32 @@ export function envOriginOf(key) {
   if (loaded && process.env[key] === loaded.value) return { trust: loaded.trust, source: loaded.source }
   if (process.env[key]) return { trust: 'env', source: 'environment' }
   return null
+}
+
+// MARK: - Report Folders
+
+// The real path, also for a folder that does not exist yet (its nearest existing parent is resolved instead).
+export function realpathSafe(path) {
+  try {
+    return realpathSync(path)
+  } catch {
+    const parent = dirname(path)
+    return parent === path ? path : join(realpathSafe(parent), basename(path))
+  }
+}
+
+// The report's own scripts are copied into the project and are full of the patterns the scanners look for.
+export const REPORT_SCRIPTS_DIR = realpathSafe(dirname(fileURLToPath(import.meta.url)))
+
+export function isReportScript(absPath, scriptsDir = REPORT_SCRIPTS_DIR) {
+  const real = realpathSafe(absPath)
+  return real === scriptsDir || real.startsWith(scriptsDir + sep)
+}
+
+// A folder of the report (its scripts, its output) as a POSIX path inside rootDir, or '' when it lies outside.
+export function relativeInside(rootDir, dir) {
+  if (!dir) return ''
+  const rel = relative(realpathSafe(rootDir), realpathSafe(resolve(rootDir, dir)))
+  if (!rel || rel.startsWith('..') || rel.startsWith(sep) || /^[a-zA-Z]:/.test(rel)) return ''
+  return rel.split(sep).join('/')
 }

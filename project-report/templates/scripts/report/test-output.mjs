@@ -221,10 +221,18 @@ export function parseCoverageText(text) {
   return null
 }
 
-// `go test -json` emits one event per line. Builds the metrics and a readable log from the events.
-export function parseGoTestJson(stdout) {
+// `go test -json` emits one event per line. Builds the metrics and a readable log from the events. Package
+// paths are shown relative to the module (internal/store rather than example.com/app/internal/store).
+export function parseGoTestJson(stdout, modulePath = '') {
   const metrics = emptyMetrics()
   const packages = new Map()
+  const testsPerPackage = new Map()
+  const pkgLabel = (pkg) => {
+    const name = String(pkg || '')
+    if (!modulePath) return name
+    if (name === modulePath) return '.'
+    return name.startsWith(`${modulePath}/`) ? name.slice(modulePath.length + 1) : name
+  }
   const outputByTest = new Map()
   const log = []
   let sawEvent = false
@@ -252,11 +260,12 @@ export function parseGoTestJson(stdout) {
     if (ev.Test) {
       if (ev.Test.includes('/')) continue
       metrics.totalTests += 1
+      testsPerPackage.set(ev.Package, (testsPerPackage.get(ev.Package) || 0) + 1)
       if (ev.Action === 'pass') metrics.passedTests += 1
       else if (ev.Action === 'skip') metrics.skippedTests += 1
       else {
         metrics.failedTests += 1
-        metrics.failedCases.push({ file: ev.Package || '', title: ev.Test, message: (outputByTest.get(key) || '').trim().slice(-2000) })
+        metrics.failedCases.push({ file: pkgLabel(ev.Package), title: ev.Test, message: (outputByTest.get(key) || '').trim().slice(-2000) })
       }
     } else if (ev.Package) {
       packages.set(ev.Package, { action: ev.Action, elapsed: ev.Elapsed || 0 })
@@ -269,7 +278,12 @@ export function parseGoTestJson(stdout) {
     metrics.totalSuites += 1
     if (info.action === 'pass') metrics.passedSuites += 1
     else metrics.failedSuites += 1
-    metrics.slowestSuites.push({ file: pkg, durationMs: Math.round(info.elapsed * 1000), tests: 0, status: info.action === 'pass' ? 'passed' : 'failed' })
+    metrics.slowestSuites.push({
+      file: pkgLabel(pkg),
+      durationMs: Math.round(info.elapsed * 1000),
+      tests: testsPerPackage.get(pkg) || 0,
+      status: info.action === 'pass' ? 'passed' : 'failed',
+    })
   }
   metrics.slowestSuites.sort((a, b) => b.durationMs - a.durationMs)
   return { metrics, log: log.join('\n') }
