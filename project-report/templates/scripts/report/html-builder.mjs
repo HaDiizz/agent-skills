@@ -939,12 +939,14 @@ export function buildHtmlReport(report, markdownText) {
     .kpi-sub { font-size: 0.79rem; color: var(--muted); margin-top: 4px; }
 
     .two-col { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 14px; margin-top: 14px; }
-    .donut-wrap { display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
-    .donut-svg { width: 112px; height: 112px; flex-shrink: 0; overflow: visible; }
+    /* The panel stretches to the height of its neighbour, so the chart and legend sit centred in it. */
+    .breakdown-panel { display: flex; flex-direction: column; }
+    .donut-wrap { display: flex; align-items: center; justify-content: center; gap: 20px 36px; flex-wrap: wrap; flex: 1; }
+    .donut-svg { width: 148px; height: 148px; flex-shrink: 0; overflow: visible; }
     .donut-seg { cursor: pointer; transition: stroke-width 0.18s ease, opacity 0.18s ease; }
     .donut-seg:hover, .donut-seg.active { stroke-width: 14; }
     .donut-svg.has-hover .donut-seg:not(.active) { opacity: 0.4; }
-    .legend { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; flex: 1; min-width: 190px; font-size: 0.83rem; }
+    .legend { display: grid; grid-template-columns: repeat(2, max-content); gap: 8px 20px; font-size: 0.86rem; }
     .legend-item {
       display: flex; align-items: center; gap: 7px; padding: 5px 9px; border-radius: 8px; white-space: nowrap;
       border: 1px solid transparent; cursor: pointer;
@@ -1706,7 +1708,7 @@ export function buildHtmlReport(report, markdownText) {
       </div>
 
       <div class="two-col">
-        <div class="panel">
+        <div class="panel breakdown-panel">
           <div class="kpi-label" style="margin-bottom:10px;" data-i18n="checksBreakdown">Checks Breakdown</div>
           <div class="donut-wrap">
             ${donutSvg}
